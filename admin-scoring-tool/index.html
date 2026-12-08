@@ -372,6 +372,13 @@ SCORE THE ASSESSOR ON 4 DIMENSIONS — each out of 5:
 
 4. SCORE & CLASSIFICATION QUALITY — are scores on the allowed 9-point scale? Do classifications match the 4-band grid? (Classification is auto-populated from the score in the app, so a mismatch here is rare and notable if present.) Is the score consistent with the balance of strength vs development bullets recorded for that competency? Is the overall pattern consistent with the benchmark profile?
 
+DEPLOYMENT VERDICT (this does not change the four scores or the total):
+- positives_caught: how many of the 6 seeded POSITIVE behaviours the sheet records anywhere (listening notes, observations or bullets). Count a partial capture as 0.5.
+- gaps_caught: how many of the 8 seeded DEVELOPMENTAL behaviours the sheet records AS SHORTCOMINGS. A moment noted as a strength, or noted without being judged a gap, does not count. Count a partial capture as 0.5.
+- verdict: two sentences — what this assessor reliably notices, then what is missing. The standard for client work is behavioural evidence and development areas for every competency.
+- deployment: one sentence on how to deploy this assessor on client work, consistent with this rule: Ready = at least 4 positives and 5 gaps; Ready with support = at least 4 positives and 1 to 4.5 gaps; Not yet ready = under 1 gap or under 4 positives.
+In the verdict and deployment sentences refer to the person as 'the assessor', never as he or she.
+
 CRITICAL INSTRUCTION:
 Base every score exclusively on the observation sheet text from my second message.
 If a field is empty, unclear, or absent — score is 0.
@@ -386,7 +393,11 @@ Return ONLY this JSON — no preamble, no explanation, no markdown fences. Insid
   "observation_vs_inference": {"score": 0, "rationale": "one sentence referencing specific evidence from the sheet"},
   "score_classification_quality": {"score": 0, "rationale": "one sentence referencing specific evidence from the sheet"},
   "total": 0,
-  "overall_narrative": "2-3 sentences on this assessor's strengths and primary development need"
+  "overall_narrative": "2-3 sentences on this assessor's strengths and primary development need",
+  "positives_caught": 0,
+  "gaps_caught": 0,
+  "verdict": "two sentences",
+  "deployment": "one sentence"
 }`;
 
 let sheetText = '';
@@ -578,6 +589,44 @@ function extractListeningNotes(text) {
   return notes;
 }
 
+// The label is decided here, not by the AI, so the same counts always give
+// the same verdict.
+function verdictLabel(positives, gaps) {
+  if (positives < 4 || gaps < 1) return 'Not yet ready';
+  return gaps >= 5 ? 'Ready' : 'Ready with support';
+}
+
+// How many of the four competencies have observations / development areas,
+// read from the submitted sheet. Returns null for a sheet in another layout.
+function competencyCoverage(text) {
+  const blocks = String(text || '').split(/SUMMARY\s*—/)[0].split(/\n\s*COMPETENCY\s*\d\s*—/).slice(1);
+  if (blocks.length !== 4) return null;
+  let evidence = 0, development = 0;
+  for (const b of blocks) {
+    const dev = b.match(/Areas of development:\s*([\s\S]*?)\n\s*Score:/);
+    if (!dev) return null;
+    if (!/\(no observations recorded\)/.test(b)) evidence++;
+    if (dev[1].trim() && dev[1].trim() !== '(blank)') development++;
+  }
+  return { evidence: evidence, development: development };
+}
+
+function verdictHTML(r) {
+  const positives = parseFloat(r.positives_caught), gaps = parseFloat(r.gaps_caught);
+  if (!r.verdict || isNaN(positives) || isNaN(gaps)) return '';  // response from the older prompt
+  const label = verdictLabel(positives, gaps);
+  const colour = label === 'Ready' ? '#1B5E20' : label === 'Ready with support' ? 'var(--blue1)' : 'var(--orange2)';
+  const cov = competencyCoverage(sheetText);
+  const line = (k, v) => '<p style="font-size:13px;color:var(--gray2);line-height:1.65"><strong>' + k + ':</strong> ' + v + '</p>';
+  let h = '<div class="narr-box"><div class="narr-lbl">Verdict for client work</div>';
+  h += '<p style="font-size:1rem;font-weight:700;color:' + colour + ';margin-bottom:.25rem">' + label + '</p>';
+  h += line('Evidence capture', 'positive moments ' + positives + ' of 6, gaps ' + gaps + ' of 8');
+  if (cov) h += line('Against the project standard', 'evidence in ' + cov.evidence + ' of 4 competencies, development areas in ' + cov.development + ' of 4');
+  h += line('Verdict', esc(r.verdict));
+  if (r.deployment) h += line('Deploy', esc(r.deployment));
+  return h + '</div>';
+}
+
 function renderResults(r) {
   const area = document.getElementById('res-area');
   const tot = r.total || 0;
@@ -601,6 +650,7 @@ function renderResults(r) {
   });
   h += '</div><div class="narr-box"><div class="narr-lbl">Overall Assessment</div>';
   h += '<p style="font-size:13px;color:var(--gray2);line-height:1.65">' + esc(r.overall_narrative||'') + '</p></div>';
+  h += verdictHTML(r);
   const notesText = extractListeningNotes(sheetText);
   if (notesText) {
     h += '<div class="narr-box"><div class="narr-lbl">Participant notes from listening to the Role Play</div>';
